@@ -1,0 +1,112 @@
+version: "3.8"
+
+# =============================================================================
+# Elastic Agent Builder — Local Development Stack
+# =============================================================================
+# Spins up Elasticsearch 8.x + Kibana (with Agent Builder) + Gateway API
+#
+# Usage:
+#   docker compose up -d                   # Start all services
+#   docker compose logs -f gateway         # Watch gateway logs
+#   docker compose down                    # Stop all services
+#
+# After startup:
+#   - Elasticsearch: https://localhost:9200
+#   - Kibana:        http://localhost:5601
+#   - Gateway API:   http://localhost:8000/docs
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Elasticsearch 8.x (with ES|QL and Agent Builder support)
+  # ---------------------------------------------------------------------------
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: es-agent-builder-es
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ES_PASSWORD:-changeme}
+      - xpack.license.self_generated.type=trial
+      - cluster.name=agent-builder-cluster
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -u elastic:${ES_PASSWORD:-changeme} http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - agent-builder-net
+
+  # ---------------------------------------------------------------------------
+  # Kibana (with Agent Builder UI)
+  # ---------------------------------------------------------------------------
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: es-agent-builder-kibana
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${ES_PASSWORD:-changeme}
+      - xpack.security.enabled=true
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q 'available'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - agent-builder-net
+
+  # ---------------------------------------------------------------------------
+  # Gateway API (FastAPI orchestrator for multi-agent system)
+  # ---------------------------------------------------------------------------
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: es-agent-builder-gateway
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      - ES_USERNAME=elastic
+      - ES_PASSWORD=${ES_PASSWORD:-changeme}
+      - KIBANA_URL=http://kibana:5601
+      - GATEWAY_HOST=0.0.0.0
+      - GATEWAY_PORT=8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./agent_builder:/app/agent_builder:ro
+      - ./gateway:/app/gateway:ro
+      - ./data:/app/data:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:8000/health | grep -q 'healthy'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - agent-builder-net
+
+volumes:
+  es-data:
+    driver: local
+
+networks:
+  agent-builder-net:
+    driver: bridge

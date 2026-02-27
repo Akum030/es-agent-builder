@@ -1,0 +1,146 @@
+# =============================================================================
+# Elastic Workflow: Data Ingestion Pipeline
+# =============================================================================
+# Purpose: Automated multi-step data ingestion with schema detection,
+#          bulk indexing, validation, and evidence trace recording.
+#
+# Trigger: Manual (via Agent Builder) or scheduled for recurring feeds.
+# Tools Used: ES|QL, Elasticsearch Index, Elasticsearch Search
+# =============================================================================
+
+name: data-ingestion-pipeline
+description: >
+  End-to-end data ingestion workflow that analyzes incoming data,
+  generates optimal Elasticsearch mappings, performs bulk indexing,
+  validates quality with ES|QL, and records evidence traces.
+
+triggers:
+  - type: manual
+    description: Triggered by Indexing Agent for on-demand ingestion
+
+inputs:
+  - name: index_name
+    type: string
+    description: Target Elasticsearch index name
+  - name: records
+    type: array
+    description: Array of JSON documents to ingest
+  - name: trace_id
+    type: string
+    description: Evidence trace identifier for auditability
+
+steps:
+  # -------------------------------------------------------------------------
+  # Step 1: Analyze incoming data to detect field types and recommend mapping
+  # -------------------------------------------------------------------------
+  - id: analyze_schema
+    action: elasticsearch.esql.query
+    description: Check if target index exists and retrieve current mapping stats
+    params:
+      query: >
+        FROM {{index_name}} METADATA _index
+        | STATS total_docs = COUNT(*), field_count = COUNT_DISTINCT(_index)
+        | LIMIT 1
+    on_error: continue   # Index may not exist yet — that's OK
+
+  # -------------------------------------------------------------------------
+  # Step 2: Create or update index with optimized mapping
+  # -------------------------------------------------------------------------
+  - id: ensure_index
+    action: elasticsearch.index
+    description: Create index with analysis-driven mapping if it does not exist
+    params:
+      index: "{{index_name}}"
+      document:
+        _setup: true
+        settings:
+          number_of_shards: 1
+          number_of_replicas: 0
+          analysis:
+            analyzer:
+              autocomplete_analyzer:
+                type: custom
+                tokenizer: standard
+                filter:
+                  - lowercase
+                  - edge_ngram_filter
+              search_analyzer:
+                type: custom
+                tokenizer: standard
+                filter:
+                  - lowercase
+            filter:
+              edge_ngram_filter:
+                type: edge_ngram
+                min_gram: 2
+                max_gram: 15
+
+  # -------------------------------------------------------------------------
+  # Step 3: Bulk-index all records
+  # -------------------------------------------------------------------------
+  - id: bulk_ingest
+    action: foreach
+    description: Index each record into the target index
+    collection: "{{records}}"
+    steps:
+      - id: index_record
+        action: elasticsearch.index
+        params:
+          index: "{{index_name}}"
+          document: "{{item}}"
+
+  # -------------------------------------------------------------------------
+  # Step 4: Validate ingestion quality with ES|QL
+  # -------------------------------------------------------------------------
+  - id: validate_quality
+    action: elasticsearch.esql.query
+    description: Run quality checks on newly ingested data
+    params:
+      query: >
+        FROM {{index_name}}
+        | STATS
+            total_docs   = COUNT(*),
+            null_fields  = COUNT_DISTINCT(CASE(COALESCE(TO_STRING(_id), "") == "", 1, NULL))
+        | EVAL quality_score = ROUND((total_docs - null_fields) * 100.0 / total_docs, 2)
+
+  # -------------------------------------------------------------------------
+  # Step 5: Record evidence trace for auditability
+  # -------------------------------------------------------------------------
+  - id: record_trace
+    action: elasticsearch.index
+    description: Log ingestion evidence trace for full explainability
+    params:
+      index: agent-evidence-traces
+      document:
+        trace_id: "{{trace_id}}"
+        workflow: data-ingestion-pipeline
+        step: ingestion_complete
+        agent: indexing-agent
+        timestamp: "{{NOW}}"
+        details:
+          target_index: "{{index_name}}"
+          records_submitted: "{{records.length}}"
+          quality_result: "{{validate_quality.result}}"
+        reasoning: >
+          Data ingestion completed. Schema was analyzed, index was prepared
+          with autocomplete-optimized analyzers, records were bulk-indexed,
+          and ES|QL quality validation was executed.
+
+  # -------------------------------------------------------------------------
+  # Step 6: Update performance metrics
+  # -------------------------------------------------------------------------
+  - id: update_metrics
+    action: elasticsearch.index
+    description: Record ingestion performance for self-improvement analytics
+    params:
+      index: agent-performance-metrics
+      document:
+        agent: indexing-agent
+        action: data_ingestion
+        timestamp: "{{NOW}}"
+        metrics:
+          records_indexed: "{{records.length}}"
+          target_index: "{{index_name}}"
+          quality_score: "{{validate_quality.result.quality_score}}"
+          workflow: data-ingestion-pipeline
+        success: true

@@ -1,0 +1,24 @@
+# =============================================================================
+# Agent Builder — Python Package Requirements
+# =============================================================================
+# Install: pip install -r requirements.txt
+# =============================================================================
+
+# Elasticsearch client (8.x for ES|QL support)
+elasticsearch>=8.12.0,<9.0.0
+
+# FastAPI for the gateway REST API
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+
+# Data validation (used by FastAPI and agent models)
+pydantic>=2.5.0
+
+# YAML parsing for Elastic Workflow definitions
+pyyaml>=6.0
+
+# HTTP requests for Kibana Agent Builder API
+httpx>=0.26.0
+
+# Environment variable management
+python-dotenv>=1.0.0

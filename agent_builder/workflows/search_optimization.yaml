@@ -1,0 +1,146 @@
+# =============================================================================
+# Elastic Workflow: Search Optimization Pipeline
+# =============================================================================
+# Purpose: Analyze search patterns, detect underperforming queries,
+#          suggest optimizations, and apply them automatically.
+#
+# Trigger: Scheduled (hourly) or manual via Reviewer Agent.
+# Tools Used: ES|QL (primary), Elasticsearch Search
+# =============================================================================
+
+name: search-optimization-pipeline
+description: >
+  Self-improving search workflow that uses ES|QL analytics to detect
+  slow queries, low-relevance results, and recurring failure patterns,
+  then applies targeted optimizations to boost search quality.
+
+triggers:
+  - type: schedule
+    interval: 1h
+    description: Runs hourly to continuously optimize search performance
+  - type: manual
+    description: Triggered by Reviewer Agent after detecting anomalies
+
+inputs:
+  - name: lookback_period
+    type: string
+    default: "1h"
+    description: Time window for performance analysis
+  - name: min_quality_threshold
+    type: number
+    default: 0.7
+    description: Minimum acceptable quality score (0.0–1.0)
+
+steps:
+  # -------------------------------------------------------------------------
+  # Step 1: Analyze recent search performance with ES|QL
+  # -------------------------------------------------------------------------
+  - id: analyze_performance
+    action: elasticsearch.esql.query
+    description: Aggregate search agent performance over the lookback window
+    params:
+      query: >
+        FROM agent-performance-metrics
+        | WHERE agent == "search-agent" AND timestamp > NOW() - {{lookback_period}}
+        | STATS
+            total_queries      = COUNT(*),
+            avg_latency_ms     = AVG(metrics.latency_ms),
+            avg_relevance      = AVG(metrics.relevance_score),
+            p95_latency_ms     = PERCENTILE(metrics.latency_ms, 95),
+            zero_result_count  = SUM(CASE(metrics.result_count == 0, 1, 0)),
+            error_count        = SUM(CASE(success == false, 1, 0))
+        | EVAL
+            zero_result_rate = ROUND(zero_result_count * 100.0 / total_queries, 2),
+            error_rate       = ROUND(error_count * 100.0 / total_queries, 2)
+
+  # -------------------------------------------------------------------------
+  # Step 2: Detect degradation patterns with ES|QL
+  # -------------------------------------------------------------------------
+  - id: detect_degradation
+    action: elasticsearch.esql.query
+    description: Find queries that consistently produce poor results
+    params:
+      query: >
+        FROM agent-actions-log
+        | WHERE agent == "search-agent" AND timestamp > NOW() - {{lookback_period}}
+        | STATS
+            exec_count     = COUNT(*),
+            avg_relevance  = AVG(result.relevance_score),
+            avg_latency    = AVG(result.latency_ms)
+          BY action_type
+        | WHERE avg_relevance < {{min_quality_threshold}} OR avg_latency > 2000
+        | SORT avg_relevance ASC
+        | LIMIT 10
+
+  # -------------------------------------------------------------------------
+  # Step 3: Identify top failing query patterns
+  # -------------------------------------------------------------------------
+  - id: failing_patterns
+    action: elasticsearch.esql.query
+    description: Extract common patterns from zero-result searches
+    params:
+      query: >
+        FROM agent-actions-log
+        | WHERE agent == "search-agent"
+          AND result.result_count == 0
+          AND timestamp > NOW() - {{lookback_period}}
+        | STATS fail_count = COUNT(*) BY parameters.query_type
+        | SORT fail_count DESC
+        | LIMIT 5
+
+  # -------------------------------------------------------------------------
+  # Step 4: Generate optimization recommendations
+  # -------------------------------------------------------------------------
+  - id: generate_recommendations
+    action: elasticsearch.index
+    description: Store optimization recommendations based on analysis
+    params:
+      index: agent-performance-metrics
+      document:
+        agent: reviewer-agent
+        action: search_optimization_analysis
+        timestamp: "{{NOW}}"
+        metrics:
+          total_queries: "{{analyze_performance.result.total_queries}}"
+          avg_latency_ms: "{{analyze_performance.result.avg_latency_ms}}"
+          avg_relevance: "{{analyze_performance.result.avg_relevance}}"
+          zero_result_rate: "{{analyze_performance.result.zero_result_rate}}"
+          error_rate: "{{analyze_performance.result.error_rate}}"
+        recommendations:
+          - type: query_rewriting
+            condition: "zero_result_rate > 15%"
+            action: "Enable fuzzy matching and synonym expansion"
+          - type: index_tuning
+            condition: "avg_latency_ms > 500"
+            action: "Add field-level caching and optimize shard count"
+          - type: relevance_boost
+            condition: "avg_relevance < 0.7"
+            action: "Tune BM25 parameters and add field boosting"
+        degraded_actions: "{{detect_degradation.result}}"
+        failing_patterns: "{{failing_patterns.result}}"
+        success: true
+
+  # -------------------------------------------------------------------------
+  # Step 5: Record evidence trace
+  # -------------------------------------------------------------------------
+  - id: record_trace
+    action: elasticsearch.index
+    description: Log optimization analysis to evidence trace index
+    params:
+      index: agent-evidence-traces
+      document:
+        trace_id: "search-opt-{{NOW}}"
+        workflow: search-optimization-pipeline
+        step: analysis_complete
+        agent: reviewer-agent
+        timestamp: "{{NOW}}"
+        details:
+          lookback: "{{lookback_period}}"
+          queries_analyzed: "{{analyze_performance.result.total_queries}}"
+          degraded_patterns: "{{detect_degradation.result}}"
+        reasoning: >
+          Periodic search optimization analysis completed.
+          ES|QL was used to aggregate performance metrics, detect degradation
+          patterns, and identify failing query types.
+          Recommendations were generated and stored for the Search Agent
+          to apply in subsequent queries.

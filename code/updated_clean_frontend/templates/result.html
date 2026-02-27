@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Search Results - Product Discovery AI</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
+            background: linear-gradient(180deg, #0a0a0f 0%, #0b0c13 45%, #0b0d14 100%);
+            min-height: 100vh;
+            color: #e0e7ff;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        .header h1 {
+            font-size: 36px;
+            font-weight: 700;
+            background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 12px;
+        }
+
+        .query-display {
+            background: rgba(23, 26, 45, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 30px;
+        }
+
+        .results-container {
+            background: rgba(21, 24, 44, 0.8);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            border-radius: 16px;
+            padding: 30px;
+        }
+
+        .summary-card, .note-card, .message-card {
+            background: rgba(17, 17, 27, 0.95);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 20px;
+            color: #cbd5e1;
+            line-height: 1.6;
+        }
+        .summary-card h4, .note-card h4, .message-card h4 { 
+            color: #a78bfa; 
+            margin-bottom: 12px; 
+            font-size: 16px;
+            font-weight: 600;
+        }
+        .summary-card div, .note-card div, .message-card div {
+            color: #e2e8f0;
+            font-size: 14px;
+        }
+
+        .table-wrap { overflow-x: auto; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: rgba(13, 14, 24, 0.95);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        thead th {
+            text-align: left;
+            padding: 12px 14px;
+            background: rgba(99, 102, 241, 0.12);
+            color: #e2e8f0;
+            font-weight: 700;
+            font-size: 13px;
+        }
+        tbody td {
+            padding: 14px 16px;
+            border-top: 1px solid rgba(148, 163, 184, 0.12);
+            color: #e2e8f0;
+            font-size: 14px;
+            vertical-align: top;
+        }
+        tbody tr:hover { 
+            background: rgba(99, 102, 241, 0.08); 
+        }
+        tbody tr:nth-child(even) {
+            background: rgba(17, 17, 27, 0.5);
+        }
+        .status-open { 
+            color: #10b981; 
+            font-weight: 600; 
+        }
+        .status-closed { 
+            color: #f87171; 
+            font-weight: 600; 
+        }
+        .doc-count {
+            color: #fbbf24;
+            font-weight: 500;
+        }
+
+        .back-btn {
+            background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            text-decoration: none;
+            display: inline-block;
+            margin-bottom: 20px;
+            font-weight: 600;
+        }
+
+        .error {
+            color: #f87171;
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            border-radius: 8px;
+            padding: 16px;
+            margin: 20px 0;
+        }
+
+        .results {
+            white-space: pre-wrap;
+            background: rgba(17, 17, 27, 0.95);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 8px;
+            padding: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            line-height: 1.6;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Search Results</h1>
+            <a href="/build" class="back-btn">← Back to Search</a>
+        </div>
+
+        <div class="query-display">
+            <h3>Your Query:</h3>
+            <p>{{ query }}</p>
+        </div>
+
+        <div class="results-container">
+            <h3 style="margin-bottom:12px;">Results</h3>
+            {% if results %}
+                {% if results.error %}
+                    <div class="error">
+                        <strong>Error:</strong> {{ results.error }}
+                        {% if results.details %}
+                            <br><small>{{ results.details }}</small>
+                        {% endif %}
+                    </div>
+                {% else %}
+                    <div id="renderedResults"></div>
+                    <script id="resultsData" type="application/json">{{ results | tojson }}</script>
+                    <script>
+                        // Log result payload in browser console for visibility of upstream/meta
+                        try {
+                            const raw = JSON.parse(document.getElementById('resultsData').textContent || '{}');
+                            console.log('[RESULT] payload', raw);
+                            if (raw && raw.meta) console.log('[RESULT] meta', raw.meta);
+                        } catch(e) {}
+                        function parseStructuredResponse(respStr){
+                            const out = { predata: '', header: [], rows: [], postdata: '', final: '' };
+                            if (typeof respStr !== 'string') return out;
+                            
+                            // Handle comma-separated format like: predata,content header,content data,content postdata,content finaly,content
+                            if (respStr.includes('predata,') || respStr.includes('header,') || respStr.includes('data,')) {
+                                // Split by keywords but preserve the content
+                                const parts = respStr.split(/\s*(predata,|header,|data,|postdata,|finaly?,)\s*/);
+                                
+                                for (let i = 0; i < parts.length; i++) {
+                                    const part = parts[i];
+                                    if (part === 'predata,' && i + 1 < parts.length) {
+                                        out.predata = parts[i + 1].trim();
+                                    } else if (part === 'header,' && i + 1 < parts.length) {
+                                        const headerText = parts[i + 1].trim();
+                                        // Extract content from brackets if present
+                                        const bracket = headerText.match(/\[(.*?)\]/);
+                                        if (bracket) {
+                                            out.header = bracket[1].split(',').map(x => x.replace(/[\"\'\[\]]/g,'').trim()).filter(Boolean);
+                                        } else {
+                                            out.header = headerText.split(',').map(x => x.trim()).filter(Boolean);
+                                        }
+                                    } else if (part === 'data,' && i + 1 < parts.length) {
+                                        const dataText = parts[i + 1].trim();
+                                        // Try to parse JSON array or CSV format
+                                        const arrayMatch = dataText.match(/\[(.*)\]/s);
+                                        if (arrayMatch) {
+                                            try {
+                                                let arrayContent = '[' + arrayMatch[1] + ']';
+                                                
+                                                // Handle the specific format: [{"index_name","status","doc_count"},...]
+                                                if (arrayContent.includes('{"') && arrayContent.includes('"}')) {
+                                                    // Parse CSV-like entries in braces
+                                                    const entries = arrayMatch[1].match(/\{[^}]+\}/g) || [];
+                                                    out.rows = entries.map(entry => {
+                                                        // Remove braces and quotes, split by comma
+                                                        const values = entry.replace(/[{}"]/g, '').split(',');
+                                                        return values.map(v => v.trim());
+                                                    });
+                                                } else {
+                                                    // Try normal JSON parsing
+                                                    out.rows = JSON.parse(arrayContent);
+                                                }
+                                            } catch(e) {
+                                                console.log('JSON parse failed, trying CSV fallback:', e);
+                                                // Fallback: treat as comma-separated values
+                                                const items = arrayMatch[1].replace(/[{}"]/g, '').split(',').map(s => s.trim());
+                                                const rows = [];
+                                                const colCount = out.header.length || 3;
+                                                for (let j = 0; j < items.length; j += colCount) {
+                                                    rows.push(items.slice(j, j + colCount));
+                                                }
+                                                out.rows = rows;
+                                            }
+                                        }
+                                    } else if (part === 'postdata,' && i + 1 < parts.length) {
+                                        out.postdata = parts[i + 1].trim();
+                                    } else if ((part === 'finaly,' || part === 'final,') && i + 1 < parts.length) {
+                                        out.final = parts[i + 1].trim();
+                                    }
+                                }
+                                
+                                return out;
+                            }
+                            
+                            // Fallback to original parsing for **marked** format
+                            const s = respStr.replace(/\r\n/g,'\n');
+                            const preMatch = s.match(/\*\*predata,\*\*\s*([\s\S]*?)(\n\n|\*\*header,\*\*|$)/i);
+                            if (preMatch) out.predata = preMatch[1].trim();
+                            
+                            const headerBlock = s.match(/\*\*header,\*\*\s*([\s\S]*?)(\n\n|\*\*data,\*\*|$)/i);
+                            if (headerBlock) {
+                                const hb = headerBlock[1];
+                                const bracket = hb.match(/\[(.*?)\]/s);
+                                if (bracket) {
+                                    out.header = bracket[1].split(',').map(x => x.replace(/[\"\'\[\]]/g,'').trim()).filter(Boolean);
+                                } else {
+                                    out.header = hb.split(',').map(x => x.replace(/[\"\'\[\]]/g,'').trim()).filter(Boolean);
+                                }
+                            }
+                            
+                            const dataBlock = s.match(/\*\*data,\*\*\s*([\s\S]*?)(\n\n|\*\*postdata,\*\*|$)/i);
+                            if (dataBlock) {
+                                const db = dataBlock[1];
+                                const arrMatch = db.match(/\[(\s*[\{\[].*[\}\]]\s*)\]/s);
+                                let arrText = null;
+                                if (!arrMatch) {
+                                    const first = db.indexOf('['), last = db.lastIndexOf(']');
+                                    if (first !== -1 && last > first) arrText = db.substring(first, last+1);
+                                } else {
+                                    arrText = '[' + arrMatch[1] + ']';
+                                }
+                                if (arrText) {
+                                    try { out.rows = JSON.parse(arrText); } catch(e) {}
+                                }
+                            }
+                            
+                            const postMatch = s.match(/\*\*postdata,\*\*\s*([\s\S]*?)(\n\n|\*\*final(y)?,\*\*|$)/i);
+                            if (postMatch) out.postdata = postMatch[1].trim();
+                            
+                            const finMatch = s.match(/\*\*final(y)?,\*\*\s*([\s\S]*?)$/i);
+                            if (finMatch) out.final = (finMatch[2] || '').trim();
+                            
+                            return out;
+                        }
+
+                        function render(results){
+                            const root = document.getElementById('renderedResults');
+                            root.innerHTML = '';
+                            // Determine shape
+                            let payload = results;
+                            if (results && typeof results === 'object' && 'output' in results) payload = results.output;
+                            if (results && typeof results === 'object' && 'response' in results) payload = results.response;
+
+                            // If payload is a string, parse the structured markers
+                            let predata='', header=[], rows=[], postdata='', final='';
+                            if (typeof payload === 'string') {
+                                ({ predata, header, rows, postdata, final } = parseStructuredResponse(payload));
+                                // If no structured content detected, treat whole string as a message
+                                const hasStructure = predata || (header && header.length) || (rows && rows.length) || postdata || final;
+                                if (!hasStructure && payload.trim()) {
+                                    const msg = document.createElement('div');
+                                    msg.className = 'message-card';
+                                    msg.innerHTML = '<h4>Message</h4><div>'+ payload +'</div>';
+                                    root.appendChild(msg);
+                                }
+                            } else if (payload && typeof payload === 'object') {
+                                // Some APIs may already give header/data arrays
+                                if (Array.isArray(payload.header)) header = payload.header;
+                                if (Array.isArray(payload.data)) rows = payload.data;
+                                if (payload.predata) predata = payload.predata;
+                                if (payload.postdata) postdata = payload.postdata;
+                                if (payload.final || payload.finaly) final = payload.final || payload.finaly;
+                                // Or nested under 'response'
+                                if (typeof payload.response === 'string') {
+                                    const parsed = parseStructuredResponse(payload.response);
+                                    predata ||= parsed.predata; postdata ||= parsed.postdata; final ||= parsed.final;
+                                    if (!header.length) header = parsed.header;
+                                    if (!rows.length) rows = parsed.rows;
+                                }
+                            }
+
+                            // Summary/predata
+                            if (predata) {
+                                const summ = document.createElement('div');
+                                summ.className = 'summary-card';
+                                summ.innerHTML = '<h4>Summary</h4><div>'+ predata +'</div>';
+                                root.appendChild(summ);
+                            }
+
+                            // Table
+                            if (header && header.length && Array.isArray(rows)) {
+                                const wrap = document.createElement('div');
+                                wrap.className = 'table-wrap';
+                                const tbl = document.createElement('table');
+                                const thead = document.createElement('thead');
+                                const tbody = document.createElement('tbody');
+                                const trh = document.createElement('tr');
+                                header.forEach(h => { const th = document.createElement('th'); th.textContent = h; trh.appendChild(th); });
+                                thead.appendChild(trh); tbl.appendChild(thead);
+                                rows.forEach((r) => {
+                                    const tr = document.createElement('tr');
+                                    if (r && typeof r === 'object' && !Array.isArray(r)) {
+                                        header.forEach(h => { 
+                                            const td = document.createElement('td'); 
+                                            const value = (r[h] ?? '');
+                                            td.textContent = value;
+                                            // Add special styling
+                                            if (h.toLowerCase().includes('status')) {
+                                                if (value.toLowerCase() === 'open') td.className = 'status-open';
+                                                else if (value.toLowerCase() === 'closed') td.className = 'status-closed';
+                                            } else if (h.toLowerCase().includes('count') || h.toLowerCase().includes('document')) {
+                                                td.className = 'doc-count';
+                                            }
+                                            tr.appendChild(td); 
+                                        });
+                                    } else if (Array.isArray(r)) {
+                                        r.forEach((val, idx) => { 
+                                            const td = document.createElement('td'); 
+                                            td.textContent = val;
+                                            // Add special styling based on column position
+                                            if (header[idx] && header[idx].toLowerCase().includes('status')) {
+                                                if (val.toLowerCase() === 'open') td.className = 'status-open';
+                                                else if (val.toLowerCase() === 'closed') td.className = 'status-closed';
+                                            } else if (header[idx] && (header[idx].toLowerCase().includes('count') || header[idx].toLowerCase().includes('document'))) {
+                                                td.className = 'doc-count';
+                                            }
+                                            tr.appendChild(td); 
+                                        });
+                                    } else {
+                                        const td = document.createElement('td'); 
+                                        td.colSpan = header.length || 1; 
+                                        td.textContent = String(r); 
+                                        tr.appendChild(td);
+                                    }
+                                    tbody.appendChild(tr);
+                                });
+                                tbl.appendChild(tbody); wrap.appendChild(tbl); root.appendChild(wrap);
+                            }
+
+                            // Postdata
+                            if (postdata) {
+                                const post = document.createElement('div');
+                                post.className = 'note-card';
+                                post.innerHTML = '<h4>Notes</h4><div>'+ postdata +'</div>';
+                                root.appendChild(post);
+                            }
+
+                            // Final suggestion
+                            if (final) {
+                                const fin = document.createElement('div');
+                                fin.className = 'note-card';
+                                fin.innerHTML = '<h4>Recommendation</h4><div>'+ final +'</div>';
+                                root.appendChild(fin);
+                            }
+
+                            // Fallback if nothing rendered
+                            if (!root.children.length) {
+                                const raw = document.createElement('div'); raw.className='results'; raw.textContent = JSON.stringify(results,null,2); root.appendChild(raw);
+                            }
+                        }
+
+                        try {
+                            const results = JSON.parse(document.getElementById('resultsData').textContent || '{}');
+                            render(results);
+                        } catch (e) {
+                            const root = document.getElementById('renderedResults');
+                            root.innerHTML = '<div class="error">Failed to parse results</div>';
+                        }
+                    </script>
+                {% endif %}
+            {% else %}
+                <div class="error">No results returned from search API</div>
+            {% endif %}
+        </div>
+    </div>
+</body>
+</html>

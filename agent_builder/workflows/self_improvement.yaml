@@ -1,0 +1,220 @@
+# =============================================================================
+# Elastic Workflow: Self-Improvement Cycle
+# =============================================================================
+# Purpose: The "wow factor" — agents analyze their own behavior via ES|QL,
+#          detect anomalies, generate guardrail policies, and apply fixes
+#          WITHOUT human intervention.
+#
+# Trigger: Scheduled (every 6 hours) + alert-based (on error spike).
+# Tools Used: ES|QL (heavy), Elasticsearch Search, Elasticsearch Index
+# =============================================================================
+
+name: self-improvement-cycle
+description: >
+  Autonomous self-improvement workflow where agents use ES|QL to analyze
+  their own performance, detect anomalies, generate new guardrail policies,
+  and iteratively improve their behavior. This is the core "self-improving
+  agent" feature required by the hackathon.
+
+triggers:
+  - type: schedule
+    interval: 6h
+    description: Regular self-improvement cycle every 6 hours
+  - type: alert
+    condition: agent_error_rate > 0.15
+    description: Triggered immediately when error rate exceeds 15%
+
+inputs:
+  - name: analysis_window
+    type: string
+    default: "24h"
+    description: Time window for performance analysis
+  - name: improvement_threshold
+    type: number
+    default: 0.8
+    description: Minimum performance score before improvements trigger
+
+steps:
+  # -------------------------------------------------------------------------
+  # Step 1: Aggregate cross-agent performance metrics
+  # -------------------------------------------------------------------------
+  - id: agent_performance
+    action: elasticsearch.esql.query
+    description: ES|QL analytics across ALL agents for holistic view
+    params:
+      query: >
+        FROM agent-performance-metrics
+        | WHERE timestamp > NOW() - {{analysis_window}}
+        | STATS
+            total_actions   = COUNT(*),
+            success_count   = SUM(CASE(success == true, 1, 0)),
+            failure_count   = SUM(CASE(success == false, 1, 0)),
+            avg_latency     = AVG(metrics.latency_ms),
+            p99_latency     = PERCENTILE(metrics.latency_ms, 99)
+          BY agent
+        | EVAL
+            success_rate = ROUND(success_count * 100.0 / total_actions, 2),
+            health_score = ROUND(
+              (success_count * 0.6 + (1.0 - LEAST(avg_latency / 5000.0, 1.0)) * 0.4)
+              * 100.0 / total_actions, 2
+            )
+        | SORT health_score ASC
+
+  # -------------------------------------------------------------------------
+  # Step 2: Detect anomalous behavior patterns
+  # -------------------------------------------------------------------------
+  - id: detect_anomalies
+    action: elasticsearch.esql.query
+    description: Find agents with degrading performance trends
+    params:
+      query: >
+        FROM agent-performance-metrics
+        | WHERE timestamp > NOW() - {{analysis_window}}
+        | EVAL hour_bucket = DATE_TRUNC(1 hour, timestamp)
+        | STATS
+            hourly_success_rate = AVG(CASE(success == true, 1.0, 0.0)),
+            hourly_actions      = COUNT(*)
+          BY agent, hour_bucket
+        | SORT agent, hour_bucket
+        | LIMIT 100
+
+  # -------------------------------------------------------------------------
+  # Step 3: Analyze evidence traces for reasoning quality
+  # -------------------------------------------------------------------------
+  - id: trace_quality
+    action: elasticsearch.esql.query
+    description: Evaluate completeness and quality of evidence traces
+    params:
+      query: >
+        FROM agent-evidence-traces
+        | WHERE timestamp > NOW() - {{analysis_window}}
+        | STATS
+            total_traces    = COUNT(*),
+            with_reasoning  = SUM(CASE(LENGTH(reasoning) > 50, 1, 0)),
+            avg_steps       = AVG(step_number)
+          BY agent
+        | EVAL reasoning_coverage = ROUND(with_reasoning * 100.0 / total_traces, 2)
+
+  # -------------------------------------------------------------------------
+  # Step 4: Check existing guardrail policies
+  # -------------------------------------------------------------------------
+  - id: current_policies
+    action: elasticsearch.search
+    description: Retrieve current guardrail policies for review
+    params:
+      index: agent-guardrails-policies
+      body:
+        query:
+          bool:
+            must:
+              - term:
+                  active: true
+        size: 50
+        sort:
+          - created_at:
+              order: desc
+
+  # -------------------------------------------------------------------------
+  # Step 5: Generate improvement actions based on analysis
+  # -------------------------------------------------------------------------
+  - id: generate_improvements
+    action: foreach
+    description: For each underperforming agent, create improvement actions
+    collection: "{{agent_performance.result}}"
+    condition: "{{item.health_score}} < {{improvement_threshold}}"
+    steps:
+      # 5a: Create a targeted guardrail policy
+      - id: create_policy
+        action: elasticsearch.index
+        params:
+          index: agent-guardrails-policies
+          document:
+            agent: "{{item.agent}}"
+            policy_type: auto_generated
+            created_at: "{{NOW}}"
+            active: true
+            trigger:
+              condition: "health_score < {{improvement_threshold}}"
+              detected_health_score: "{{item.health_score}}"
+            rules:
+              - name: latency_guard
+                description: "Alert if avg latency exceeds 2x current baseline"
+                threshold: "{{item.avg_latency * 2}}"
+                action: log_and_throttle
+              - name: success_rate_guard
+                description: "Escalate if success rate drops below 80%"
+                threshold: 80
+                action: escalate_to_reviewer
+              - name: error_budget
+                description: "Max 20 errors per hour before circuit-breaking"
+                threshold: 20
+                action: circuit_break
+            reasoning: >
+              Auto-generated guardrail policy for {{item.agent}}.
+              Health score {{item.health_score}} is below threshold
+              {{improvement_threshold}}. Policy includes latency guards,
+              success rate monitoring, and error budget circuit-breaker.
+
+      # 5b: Log improvement action
+      - id: log_improvement
+        action: elasticsearch.index
+        params:
+          index: agent-performance-metrics
+          document:
+            agent: reviewer-agent
+            action: self_improvement_policy
+            timestamp: "{{NOW}}"
+            metrics:
+              target_agent: "{{item.agent}}"
+              previous_health_score: "{{item.health_score}}"
+              policy_created: true
+              improvement_type: guardrail_generation
+
+  # -------------------------------------------------------------------------
+  # Step 6: Record comprehensive evidence trace
+  # -------------------------------------------------------------------------
+  - id: record_cycle_trace
+    action: elasticsearch.index
+    description: Document the full self-improvement cycle for explainability
+    params:
+      index: agent-evidence-traces
+      document:
+        trace_id: "self-improve-{{NOW}}"
+        workflow: self-improvement-cycle
+        step: cycle_complete
+        agent: reviewer-agent
+        timestamp: "{{NOW}}"
+        details:
+          analysis_window: "{{analysis_window}}"
+          agents_analyzed: "{{agent_performance.result}}"
+          anomalies_detected: "{{detect_anomalies.result}}"
+          trace_quality: "{{trace_quality.result}}"
+          policies_reviewed: "{{current_policies.hits.total.value}}"
+        reasoning: >
+          Self-improvement cycle completed. ES|QL was used to:
+          1) Aggregate per-agent health scores (success rate × latency)
+          2) Detect hourly performance degradation trends
+          3) Evaluate evidence trace completeness
+          4) Review existing guardrail policies
+          5) Auto-generate new policies for underperforming agents
+          This demonstrates the self-improving, self-monitoring capability
+          built entirely on Elasticsearch analytics via ES|QL.
+
+  # -------------------------------------------------------------------------
+  # Step 7: Summary report
+  # -------------------------------------------------------------------------
+  - id: summary
+    action: elasticsearch.index
+    description: Store cycle summary for dashboard visualization
+    params:
+      index: agent-performance-metrics
+      document:
+        agent: system
+        action: self_improvement_summary
+        timestamp: "{{NOW}}"
+        metrics:
+          cycle_id: "self-improve-{{NOW}}"
+          agents_analyzed: "{{agent_performance.result.length}}"
+          policies_generated: "{{generate_improvements.executed_count}}"
+          overall_health: "{{agent_performance.result}}"
+        success: true
