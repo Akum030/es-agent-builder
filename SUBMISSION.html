@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tensile Search — Hackathon Submission</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a2e; background: #fff; padding: 48px; max-width: 820px; margin: auto; }
+  h1 { font-size: 28px; color: #0057b7; margin-bottom: 4px; }
+  .subtitle { font-size: 15px; color: #555; margin-bottom: 36px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: #0057b7; margin: 28px 0 8px; border-bottom: 2px solid #e8f0fe; padding-bottom: 4px; }
+  p { font-size: 14px; line-height: 1.7; color: #333; margin-bottom: 10px; }
+  .tag { display: inline-block; background: #e8f0fe; color: #0057b7; border-radius: 4px; padding: 3px 10px; font-size: 12px; font-weight: 600; margin: 3px 3px 3px 0; }
+  .link { color: #0057b7; font-size: 14px; text-decoration: none; display: block; margin: 3px 0; }
+  .section { margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  td, th { border: 1px solid #e0e0e0; padding: 8px 12px; text-align: left; }
+  th { background: #f5f7ff; color: #0057b7; font-weight: 600; }
+  tr:nth-child(even) { background: #fafafa; }
+  .agent-row td:first-child { font-weight: 600; }
+  ul { padding-left: 18px; }
+  li { font-size: 14px; line-height: 1.8; color: #333; }
+  .pitch { background: #f0f4ff; border-left: 4px solid #0057b7; padding: 14px 18px; border-radius: 4px; font-style: italic; font-size: 15px; line-height: 1.7; color: #1a1a2e; }
+  .footer { margin-top: 48px; font-size: 12px; color: #999; text-align: center; border-top: 1px solid #eee; padding-top: 16px; }
+  @media print { body { padding: 24px; } }
+</style>
+</head>
+<body>
+
+<h1>Tensile Search</h1>
+<div class="subtitle">Team Aidhunik &nbsp;·&nbsp; Elasticsearch Agent Builder Hackathon 2026</div>
+
+<h2>Elevator Pitch</h2>
+<div class="pitch">
+  Natural language to Elasticsearch — instantly. Four specialized agents handle planning, search, indexing, and self-improvement. Every decision is logged as an evidence trace back into ES. Ships with full REST APIs for search, ingestion, analytics, and a self-improvement cycle that auto-generates guardrail policies when quality drops.
+</div>
+
+<h2>About the Project</h2>
+
+<p><strong>Inspiration:</strong> Writing Elasticsearch queries by hand is hard, slow, and opaque. When search results degrade, nobody knows why. We wanted a system where agents handle the query-writing — and where the system notices and fixes its own failures.</p>
+
+<p><strong>What we built:</strong> A self-contained multi-agent gateway on ES 8.17. Four agents work in a pipeline:</p>
+<table>
+  <tr><th>Agent</th><th>What it does</th><th>ES tool used</th></tr>
+  <tr class="agent-row"><td>Planner</td><td>Classifies intent, discovers the right index</td><td>_count API</td></tr>
+  <tr class="agent-row"><td>Search Agent</td><td>Translates NL → ES DSL with smart filters</td><td>_search, bool queries, fuzzy, range</td></tr>
+  <tr class="agent-row"><td>Indexing Agent</td><td>Auto-schema detection, bulk ingest, quality check</td><td>_bulk, dynamic mappings, _count</td></tr>
+  <tr class="agent-row"><td>Reviewer</td><td>Scores relevance, runs aggregations, generates guardrail policies</td><td>terms + avg aggregations</td></tr>
+</table>
+
+<p style="margin-top:12px;">Every agent step is logged as an <strong>evidence trace</strong> (with full reasoning) to a dedicated ES index. The Reviewer runs cross-agent analytics using ES aggregations — if any agent drops below 80% success rate, it auto-generates a guardrail policy document and indexes it back to ES.</p>
+
+<p><strong>Challenges:</strong> Getting evidence traces to show immediately required <code>refresh=wait_for</code> on every write. Building intent-aware DSL for heterogeneous schemas (hospitals vs products) without an LLM meant designing careful keyword routing and filter logic per intent type.</p>
+
+<p><strong>What we learned:</strong> Elasticsearch is powerful enough to serve as agent memory, performance monitor, and policy store — not just a search index.</p>
+
+<h2>Datasets</h2>
+<ul>
+  <li>10,000 e-commerce products (title, category, price, specs)</li>
+  <li>1,100 Indian hospitals (name, city, departments, beds, ICU, geo)</li>
+  <li>All auto-indexed on container startup from CSV</li>
+</ul>
+
+<h2>ES Indices</h2>
+<table>
+  <tr><th>Index</th><th>Purpose</th></tr>
+  <tr><td>tensile-products</td><td>E-commerce product search</td></tr>
+  <tr><td>tensile-hospitals</td><td>Hospital search with geo + department filters</td></tr>
+  <tr><td>agent-evidence-traces</td><td>Full audit trail of agent decisions</td></tr>
+  <tr><td>agent-performance-metrics</td><td>Latency, success rates per agent</td></tr>
+  <tr><td>agent-guardrails-policies</td><td>Auto-generated policies from Reviewer</td></tr>
+</table>
+
+<h2>Built With</h2>
+<div style="margin-top:6px;">
+  <span class="tag">Elasticsearch 8.17</span>
+  <span class="tag">Python 3.12</span>
+  <span class="tag">FastAPI</span>
+  <span class="tag">Docker &amp; Compose</span>
+  <span class="tag">Traefik</span>
+  <span class="tag">ES DSL</span>
+  <span class="tag">ES Aggregations</span>
+  <span class="tag">Uvicorn</span>
+</div>
+
+<h2>Try It Out</h2>
+<a class="link" href="https://esagent.aidhunik.com">🌐 https://esagent.aidhunik.com</a>
+<a class="link" href="https://github.com/Akum030/es-agent-builder">📦 https://github.com/Akum030/es-agent-builder</a>
+
+<h2>How This Advanced Our Skills</h2>
+<p>Learned to use Elasticsearch beyond search — as an agent orchestration layer, self-monitoring system, and policy store. Aggregations became the backbone of the self-improvement cycle, not just analytics.</p>
+
+<div class="footer">
+  Tensile Search &nbsp;·&nbsp; Team Aidhunik &nbsp;·&nbsp; esagent.aidhunik.com
+</div>
+
+</body>
+</html>
